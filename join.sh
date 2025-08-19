@@ -1,1 +1,1 @@
-kubeadm join 192.168.56.10:6443 --token 5svevx.aui1hjl6j5yljpqd --discovery-token-ca-cert-hash sha256:c188e1a0f4e79671006fab2740c01e01fe72f6dd859e352dad93809d4db95437 
+kubeadm join 192.168.56.10:6443 --token v269hk.5c7mhlkd735zt644 --discovery-token-ca-cert-hash sha256:4cc1493a80ea2d6e90b6fd5446621f2cafdf9d212cfce5de9c7c4782748d022d 
