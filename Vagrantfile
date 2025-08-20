@@ -10,7 +10,8 @@ POD_CIDR = "10.244.0.0/16"
 NODES = {
   "k8s-master"  => { ip: "192.168.56.10", cpu: 2, ram: 3072, role: "master"  },
   "k8s-worker1" => { ip: "192.168.56.11", cpu: 2, ram: 2048, role: "worker"  },
-  "k8s-worker2" => { ip: "192.168.56.12", cpu: 2, ram: 2048, role: "worker"  }
+  "k8s-worker2" => { ip: "192.168.56.12", cpu: 2, ram: 2048, role: "worker"  },
+  "code"        => { ip: "192.168.56.13", cpu: 4, ram: 4096, role: "code"  }
 }
 
 COMMON_BOOTSTRAP = <<-SHELL
@@ -70,11 +71,13 @@ sudo kubeadm init \
 
 # 2) cấu hình kubectl cho user vagrant
 mkdir -p /home/vagrant/.kube
-sudo cp -i /etc/kubernetes/admin.conf /home/vagrant/.kube/config
+sudo cp /etc/kubernetes/admin.conf /home/vagrant/.kube/config
+sudo cp /etc/kubernetes/admin.conf /vagrant/config_k8s_master
 sudo chown vagrant:vagrant /home/vagrant/.kube/config
 
 # 3) cài CNI (Flannel)
-sudo -u vagrant kubectl apply -f https://raw.githubusercontent.com/flannel-io/flannel/master/Documentation/kube-flannel.yml
+# sudo -u vagrant kubectl apply -f https://raw.githubusercontent.com/flannel-io/flannel/master/Documentation/kube-flannel.yml
+sudo -u vagrant kubectl apply -f /vagrant/kube-flannel.yml
 
 # 4) tạo lệnh join cho worker, để trong thư mục đồng bộ /vagrant
 sudo kubeadm token create --print-join-command > /vagrant/join.sh
@@ -98,6 +101,12 @@ done
 sudo bash /vagrant/join.sh
 SHELL
 
+CODE_BOOTSTRAP = <<-SHELL
+sudo apt install -y python3.10-venv git
+mkdir -p /home/vagrant/.kube
+sudo cp /vagrant/config_k8s_master /home/vagrant/.kube/config
+SHELL
+
 Vagrant.configure("2") do |config|
   config.vm.box = BOX_NAME
   config.vm.synced_folder ".", "/vagrant", disabled: false  # dùng để chia sẻ join.sh
@@ -106,6 +115,10 @@ Vagrant.configure("2") do |config|
     config.vm.define name do |node|
       node.vm.hostname = name
       node.vm.network "private_network", ip: opts[:ip]
+
+      # if opts[:role] == "master"
+      #   node.vm.network "forwarded_port", guest: 6443, host: 16443, auto_correct: true
+      # end
 
       node.vm.provider "virtualbox" do |vb|
         vb.name   = name
@@ -122,6 +135,7 @@ sudo bash -c 'cat >/etc/hosts <<EOF
 #{NODES["k8s-master"][:ip]}  k8s-master
 #{NODES["k8s-worker1"][:ip]} k8s-worker1
 #{NODES["k8s-worker2"][:ip]} k8s-worker2
+#{NODES["code"][:ip]} code
 EOF'
 SHELL
 
@@ -141,9 +155,33 @@ SHELL
 
       # (E) Khởi tạo master / join worker
       if opts[:role] == "master"
-        node.vm.provision "shell", inline: MASTER_BOOTSTRAP, run: "always"
+        node.vm.provision "shell", inline: <<-SHELL
+      set -euxo pipefail
+      if [ ! -f /etc/kubernetes/admin.conf ]; then
+        #{MASTER_BOOTSTRAP}
       else
-        node.vm.provision "shell", inline: WORKER_BOOTSTRAP, run: "always"
+        echo "control-plane already initialized, skipping kubeadm init."
+      fi
+      SHELL
+      elsif opts[:role] == "worker"
+        node.vm.provision "shell", inline: <<-SHELL
+      set -euxo pipefail
+      if [ ! -f /etc/kubernetes/kubelet.conf ]; then
+        #{WORKER_BOOTSTRAP}
+      else
+        echo "node already joined, skipping join."
+      fi
+      SHELL
+      elsif opts[:role] == "code"
+        node.vm.provision "shell", inline: <<-SHELL
+      set -euxo pipefail
+      # idempotent cho máy 'code'
+      if [ ! -f /home/vagrant/.kube/config ]; then
+        #{CODE_BOOTSTRAP}
+      else
+        echo "kubeconfig already present, skipping."
+      fi
+      SHELL
       end
     end
   end
